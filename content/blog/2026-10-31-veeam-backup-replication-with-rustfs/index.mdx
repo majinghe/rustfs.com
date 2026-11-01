@@ -27,6 +27,12 @@ The test environment used:
 - **Veeam Backup & Replication 13.1.2.57** on a Windows VM, with the Veeam Agent protecting the machine itself
 - A bucket `veeam-repo` with **versioning + Object Lock enabled**, and an IAM user scoped to that bucket
 
+VBR 13.1.2.57 was installed from the official ISO on the Windows VM, and the management console then connects to the backup server on localhost:
+
+![VBR installer: choose Install Veeam Backup & Replication](/images/blog/veeam-backup-replication-with-rustfs/installer-menu.webp)
+
+![Console: connect to the local backup server](/images/blog/veeam-backup-replication-with-rustfs/console-connect.webp)
+
 Versioning and Object Lock provide the storage capabilities needed for immutable backups, but enabling them on a bucket does not automatically protect every backup object. The screenshot below has **Make backups immutable** unchecked; this run did not validate retention enforcement or deletion protection.
 
 The lab policy omitted `s3:CreateBucket`, so we disabled automatic bucket provisioning when the wizard reported Access Denied: the bucket already existed. It was not a proven minimum-permission policy and included legal-hold management and governance-retention bypass. Review and remove unnecessary privileges before production; a credential with `s3:BypassGovernanceRetention` can bypass governance-mode protection. RustFS's [IAM and transport security controls](/product/security-compliance/) require explicit configuration.
@@ -47,11 +53,21 @@ Once added, the repository appeared as **S3-compatible**. Veeam displayed 64 GB 
 
 **S3 object storage backup is an enterprise feature of Veeam.** In this configuration, Community Edition could add the repository but refused to run the backup job with "Backup to object storage requires a valid Enterprise edition license."
 
+![VBR console home in Community Edition](/images/blog/veeam-backup-replication-with-rustfs/home-community.webp)
+
 Download the software from the [official Veeam download page](https://www.veeam.com/products/downloads.html). For production, purchase a Veeam Enterprise license or another paid license that includes object storage backup. For a proof of concept (POC), [request a free 30-day Veeam Data Platform trial license](https://www.veeam.com/products/data-platform-trial.html) and install it before running the job. Downloading or installing VBR alone does not enable the feature; an evaluation license is not a long-term production license.
+
+![Veeam Data Platform Trial Key on the Windows installable tab](/images/blog/veeam-backup-replication-with-rustfs/trial-key.webp)
 
 ## Enrollment: agents don't install themselves
 
-The second stumbling block is agent deployment. Creating an Agent Backup Job and adding "localhost" registers the machine but does not install the agent — the job fails with "backup agent is missing." The intended flow is a **protection group** (Inventory → Physical and Cloud Infrastructure), which push-installs the agent over the admin share.
+The second stumbling block is agent deployment. Creating an Agent Backup Job and adding "localhost" registers the machine but does not install the agent — the job fails with "backup agent is missing."
+
+![Job failed: backup agent is missing](/images/blog/veeam-backup-replication-with-rustfs/agent-missing-error.webp)
+
+The intended flow is a **protection group** (Inventory → Physical and Cloud Infrastructure), which push-installs the agent over the admin share.
+
+![Inventory: Physical and Cloud Infrastructure, where protection groups are added](/images/blog/veeam-backup-replication-with-rustfs/inventory-server.webp)
 
 In this lab, local-account UAC remote filtering also blocked agent installation. Check the hostname, credentials, connectivity, and firewall before attributing an access-denied error to UAC. Use the machine's actual hostname with `HOSTNAME\user` credentials.
 
@@ -59,7 +75,11 @@ Only for confirmed local-account remote filtering should an administrator consid
 
 ## The numbers
 
-With the plumbing done, we backed up an entire Windows 11 VM (the VBR server itself — agent backup, entire-computer mode) to RustFS:
+With the plumbing done, we backed up an entire Windows 11 VM (the VBR server itself — agent backup, entire-computer mode) to RustFS. The job pulled its computer from the protection group, with the schedule left off for a manual first run:
+
+![Agent backup job: computers step](/images/blog/veeam-backup-replication-with-rustfs/job-computers-step.webp)
+
+![Agent backup job: schedule step, manual control](/images/blog/veeam-backup-replication-with-rustfs/job-schedule.webp)
 
 | Metric | Value |
 | --- | --- |
@@ -74,6 +94,12 @@ With the plumbing done, we backed up an entire Windows 11 VM (the VBR server its
 
 The processed, transferred, repository-usage, and object-listing values have different scopes and units; they are not interchangeable capacity measurements. The processing rate is a Veeam job metric, not measured RustFS write throughput. This was one run, and Veeam reported the source as the bottleneck.
 
+After a manual start, the job first rescanned the repository and then processed the host:
+
+![Starting the backup job from the job context menu](/images/blog/veeam-backup-replication-with-rustfs/job-start-menu.webp)
+
+![Job progress: rescan, then processing](/images/blog/veeam-backup-replication-with-rustfs/job-progress-rescan.webp)
+
 Veeam showed job **Success** with RustFS as the target. The lab report also recorded a restore point under Backups → Object Storage:
 
 ![Windows Agent backup job with Last Result Success and target RustFS](/images/blog/veeam-backup-replication-with-rustfs/job-success.webp)
@@ -82,7 +108,11 @@ The object listing showed data under `Veeam/Backup/veeam/Clients/{agent-id}/…/
 
 ## Restore: the part that actually matters
 
-Job success alone is not enough. We opened the restore point in Backup Browser, selected a small file, and restored it.
+Job success alone is not enough. The restore point waited under **Home → Backups → Object Storage → RustFS Veeam Backup**:
+
+![Restore point listed under Object Storage with repository RustFS](/images/blog/veeam-backup-replication-with-rustfs/restore-points.webp)
+
+We opened the restore point in Backup Browser, selected a small file, and restored it.
 
 ![File-level restore from the RustFS-backed backup: Success 1, Errors 0, 1.2 KB transferred](/images/blog/veeam-backup-replication-with-rustfs/restore-complete.webp)
 
